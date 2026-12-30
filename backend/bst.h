@@ -15,6 +15,12 @@ public:
     BSTNode(const std::string& key, Node* item);
 };
 
+struct NameSuggestion {
+    const Node* item;
+    size_t distance;
+    const char* kind;
+};
+
 class NameBST {
 private:
     BSTNode* root;
@@ -38,6 +44,9 @@ public:
     const BSTNode* find(const std::string& key, long long* comparisons = nullptr) const;
     void remove(const std::string& key, Node* item);
     std::vector<Node*> prefix(const std::string& text, long long& comparisons) const;
+    // Case-insensitive, typo-tolerant whole-name search ranked by edit distance.
+    std::vector<NameSuggestion> fuzzy(const std::string& text, long long& comparisons,
+                                      size_t limit = 8) const;
     void inorder(const std::function<void(const BSTNode*)>& visit) const;
 };
 

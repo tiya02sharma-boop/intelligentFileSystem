@@ -106,6 +106,14 @@ static std::string listJson(const std::vector<const Node*>& v) {
     for (size_t i = 0; i < v.size(); ++i) { if (i) o += ","; o += nodeJson(v[i]); }
     return o + "]";
 }
+static std::string suggestionsJson(const std::vector<NameSuggestion>& v) {
+    std::string out = "[";
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i) out += ",";
+        out += "{\"node\":" + nodeJson(v[i].item) + ",\"distance\":" + std::to_string(v[i].distance) + ",\"kind\":" + js(v[i].kind) + "}";
+    }
+    return out + "]";
+}
 static std::string trJson(const std::vector<TItem>& v) {
     std::string o = "[";
     for (size_t i = 0; i < v.size(); ++i) {
@@ -491,12 +499,23 @@ static Resp api(const std::string& method, const std::string& route, Query& q) {
 
         std::string term = need("q");
         if (term.empty()) return fail(400, "Search term cannot be empty");
+        if (mode == "fuzzy" && term.size() > 255) return fail(400, "Typo search is limited to 255 bytes");
         long long cmp = 0;
         std::vector<const Node*> r;
+        std::vector<NameSuggestion> suggestions;
         if (mode == "prefix") r = fs.searchPrefix(term, cmp);
         else if (mode == "contains") r = fs.searchContains(term, cmp);
+        else if (mode == "fuzzy") {
+            suggestions = fs.bst.fuzzy(term, cmp);
+            for (const auto& suggestion : suggestions) r.push_back(suggestion.item);
+        }
         else { mode = "exact"; r = fs.searchExact(term, cmp); }
+        long long suggestionCmp = 0;
+        if (mode != "fuzzy" && r.empty())
+            suggestions = fs.bst.fuzzy(term, suggestionCmp);
         return ok("{\"ok\":true,\"mode\":" + js(mode) + ",\"comparisons\":" + std::to_string(cmp) +
+                  ",\"suggestionComparisons\":" + std::to_string(suggestionCmp) +
+                  ",\"suggestions\":" + suggestionsJson(suggestions) +
                   ",\"treeComparisons\":" + std::to_string(treeNodes) +
                   ",\"bstKeys\":" + std::to_string(fs.bst.keys()) + ",\"bstHeight\":" + std::to_string(fs.bst.height()) +
                   ",\"sizeBstKeys\":" + std::to_string(fs.sizeBst.keys()) + ",\"sizeBstHeight\":" + std::to_string(fs.sizeBst.height()) +

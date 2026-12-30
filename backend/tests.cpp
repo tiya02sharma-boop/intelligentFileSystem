@@ -15,6 +15,62 @@ static std::string names(const std::vector<TItem>& v, bool skipRoot = true) {
 }
 
 int main() {
+    // Typo search uses dynamic programming and ranks whole names by edit distance.
+    {
+        FileSystem fuzzyFs;
+        std::string err;
+        fuzzyFs.create("/", "report.txt", false, 1, err);
+        fuzzyFs.create("/", "reports.txt", false, 1, err);
+        fuzzyFs.create("/", "Reports", true, 0, err);
+        fuzzyFs.create("/", ".gitignore", false, 1, err);
+        long long visits = 0;
+        auto matches = fuzzyFs.bst.fuzzy("reprot.txt", visits);
+        check("typo search treats adjacent swaps as one edit", !matches.empty() &&
+              matches[0].item->name == "report.txt" && matches[0].distance == 1);
+        check("typo search visits each distinct name", visits == 4);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("git", visits);
+        check("partial name search suggests .gitignore", !matches.empty() &&
+              matches[0].item->name == ".gitignore" && matches[0].distance == 0);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("gti", visits);
+        check("partial typo search handles transposed letters", !matches.empty() &&
+              matches[0].item->name == ".gitignore" && matches[0].distance == 1);
+        fuzzyFs.create("/", "health.ts", false, 1, err);
+        fuzzyFs.create("/", "checkout", true, 0, err);
+        fuzzyFs.create("/", "kitchen-sink", true, 0, err);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("git", visits);
+        check("literal word matches exclude unrelated approximate hits", matches.size() == 1 &&
+              matches[0].item->name == ".gitignore");
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("he", visits);
+        check("short queries match word starts only", matches.size() == 1 &&
+              matches[0].item->name == "health.ts");
+        fuzzyFs.create("/", "DashboardHealth.tsx", false, 1, err);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("health", visits);
+        check("camel case word prefixes are suggested", matches.size() == 2);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("REPORT.TXT", visits);
+        check("typo search ignores ASCII case", !matches.empty() && matches[0].distance == 0);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("reprot.txt", visits, 1);
+        check("typo search respects result limit", matches.size() == 1);
+        visits = 0;
+        check("typo search rejects distant names", fuzzyFs.bst.fuzzy("unrelated", visits).empty());
+        visits = 0;
+        check("empty typo search returns no results", fuzzyFs.bst.fuzzy("", visits).empty() && visits == 0);
+        visits = 0;
+        check("oversized typo query returns no results", fuzzyFs.bst.fuzzy(std::string(256, 'a'), visits).empty());
+        fuzzyFs.create("/", "other", true, 0, err);
+        fuzzyFs.create("/other", "report.txt", false, 1, err);
+        visits = 0;
+        matches = fuzzyFs.bst.fuzzy("report.txt", visits);
+        check("duplicate names retain separate paths", matches.size() >= 2 &&
+              matches[0].distance == 0 && matches[1].distance == 0 &&
+              matches[0].item != matches[1].item);
+    }
     FileSystem fs;
     std::string e;
     Node* n = nullptr;

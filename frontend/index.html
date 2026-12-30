@@ -264,7 +264,7 @@ h1{color:#fff;text-shadow:0 2px 14px rgba(43,24,80,.35)}
       <div class="panel" style="margin-bottom:18px">
         <div class="row">
           <div class="field" style="flex:1;min-width:220px;margin:0"><label>Search term</label><input type="text" id="q" placeholder="e.g. song1.mp3, Q, report…"></div>
-          <div class="seg" id="modeSeg"><button data-m="exact" class="on">Exact</button><button data-m="prefix">Prefix</button><button data-m="contains">Contains</button></div>
+          <div class="seg" id="modeSeg"><button data-m="exact" class="on">Exact</button><button data-m="prefix">Prefix</button><button data-m="contains">Contains</button><button data-m="fuzzy">Typo tolerant</button></div>
           <button class="btn b-violet" id="searchBtn">Search</button>
         </div>
         <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
@@ -747,6 +747,7 @@ function resultList(el, items, withPath = true) {
     d.innerHTML = `<div class="fi ${n.isDir ? 'folder' : extClass(n.name)}" style="width:36px;height:36px;margin:0;border-radius:11px">${n.isDir ? ICON.folder : ICON.file}</div>
       <b>${esc(n.name)}</b>
       <span class="pill i2" style="margin-left:6px">${n.isDir ? 'Folder' : fmtSize(n.size)}</span>
+      ${n.distance === undefined ? '' : `<span class="pill i2">${n.distance === 0 ? esc(n.kind || 'exact') : `${n.distance} edit${n.distance === 1 ? '' : 's'}`}</span>`}
       <span class="path">${esc(n.path)}</span>`;
     d.onclick = () => { cwd = n.isDir ? n.path : parentOf(n.path); expanded.add(cwd); show('explorer'); };
     el.appendChild(d);
@@ -757,8 +758,11 @@ function resultList(el, items, withPath = true) {
 $('#searchBtn').onclick = guard(async () => {
   const q = $('#q').value; if (!q) { toast('Type something to search for', 'err'); return; }
   const d = await api(`/api/search?q=${enc(q)}&mode=${mode}`);
-  $('#searchInfo').innerHTML = `<div class="note"><b>${d.results.length}</b> match${d.results.length === 1 ? '' : 'es'} · Name BST visited <b>${d.comparisons}</b> node${d.comparisons === 1 ? '' : 's'} out of ${d.bstKeys} keys (tree height ${d.bstHeight}). ${d.mode === 'contains' ? 'A substring match must scan every key (O(n)).' : d.mode === 'exact' ? 'Exact search follows a single root-to-leaf path (O(h)).' : 'Prefix search prunes whole subtrees (O(h + k)).'}</div>`;
-  resultList($('#searchRes'), d.results);
+  const explanation = d.mode === 'fuzzy' ? 'Typo search ranks name and word starts using dynamic programming. Short queries match word starts only.' : d.mode === 'contains' ? 'A substring match must scan every key (O(n)).' : d.mode === 'exact' ? 'Exact search follows a single root-to-leaf path (O(h)).' : 'Prefix search prunes whole subtrees (O(h + k)).';
+  const fallback = d.mode !== 'fuzzy' && !d.results.length && d.suggestions.length > 0;
+  $('#searchInfo').innerHTML = `<div class="note"><b>${d.results.length}</b> match${d.results.length === 1 ? '' : 'es'} · Name BST visited <b>${d.comparisons}</b> node${d.comparisons === 1 ? '' : 's'} out of ${d.bstKeys} keys (tree height ${d.bstHeight}). ${explanation} ${fallback ? 'Possible spelling suggestions are shown below.' : ''}</div>`;
+  const ranked = d.suggestions.map(s => ({...s.node, distance: s.distance, kind: s.kind}));
+  resultList($('#searchRes'), d.mode === 'fuzzy' || fallback ? ranked : d.results);
 });
 $('#q').onkeydown = e => { if (e.key === 'Enter') $('#searchBtn').click(); };
 

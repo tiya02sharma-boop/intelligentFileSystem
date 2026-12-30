@@ -1,5 +1,44 @@
 #include "bst.h"
 #include <algorithm>
+#include <cctype>
+#include <numeric>
+
+namespace {
+// Optimal string alignment distance. An adjacent transposition costs one edit.
+// Names are compared as bytes with ASCII case folding.
+size_t typoDistance(const std::string& a, const std::string& b, bool partial = false) {
+    std::vector<size_t> older(b.size() + 1), previous(b.size() + 1), current(b.size() + 1);
+    // Partial matches start at a word boundary and may end before the word ends.
+    std::iota(previous.begin(), previous.end(), 0);
+    for (size_t i = 1; i <= a.size(); ++i) {
+        current[0] = i;
+        for (size_t j = 1; j <= b.size(); ++j) {
+            current[j] = std::min({previous[j] + 1, current[j - 1] + 1,
+                                   previous[j - 1] + (a[i - 1] != b[j - 1])});
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                current[j] = std::min(current[j], older[j - 2] + 1);
+        }
+        older.swap(previous);
+        previous.swap(current);
+    }
+    return partial ? *std::min_element(previous.begin(), previous.end()) : previous[b.size()];
+}
+
+std::string foldName(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return s;
+}
+
+bool wordStart(const std::string& name, size_t i) {
+    if (i == 0) return true;
+    unsigned char prev = static_cast<unsigned char>(name[i - 1]);
+    unsigned char curr = static_cast<unsigned char>(name[i]);
+    return std::isalnum(curr) &&
+           (!std::isalnum(prev) || (std::islower(prev) && std::isupper(curr)));
+}
+}
 
 BSTNode::BSTNode(const std::string& name, Node* item)
     : key(name), items{item}, left(nullptr), right(nullptr) {}
@@ -79,6 +118,58 @@ void NameBST::findPrefix(BSTNode* node, const std::string& prefix,
 std::vector<Node*> NameBST::prefix(const std::string& text, long long& comparisons) const {
     std::vector<Node*> results;
     findPrefix(root, text, results, comparisons);
+    return results;
+}
+
+std::vector<NameSuggestion> NameBST::fuzzy(const std::string& text, long long& comparisons,
+                                          size_t limit) const {
+    std::vector<NameSuggestion> results;
+    if (text.empty() || text.size() > 255 || limit == 0) return results;
+    const std::string query = foldName(text);
+    const size_t maxEdits = query.size() <= 4 ? 1 : query.size() <= 8 ? 2 : 3;
+    inorder([&](const BSTNode* node) {
+        ++comparisons;
+        const std::string name = foldName(node->key);
+        const size_t length = name.size();
+        if (query.size() > length + maxEdits) return;
+        size_t distance = maxEdits + 1;
+        const char* kind = "name typo";
+        const std::string& original = node->key;
+        for (size_t i = 0; i < length; ++i) {
+            if (!wordStart(original, i)) continue;
+            if (name.compare(i, query.size(), query) == 0) {
+                distance = 0;
+                kind = name == query ? "exact" : i == 0 ? "prefix" : "word prefix";
+                break;
+            }
+            // Very short queries match word prefixes only.
+            if (query.size() < 3 || length - i + maxEdits < query.size()) continue;
+            if (i == 0 && length <= query.size() + maxEdits) {
+                size_t d = typoDistance(query, name);
+                if (d < distance) { distance = d; kind = "name typo"; }
+            }
+            size_t d = typoDistance(query, name.substr(i), true);
+            if (d < distance) { distance = d; kind = "word typo"; }
+        }
+        if (distance <= maxEdits)
+            for (const Node* item : node->items) results.push_back({item, distance, kind});
+    });
+    // Prefer literal word starts when available to avoid noisy approximate hits.
+    const bool hasLiteral = std::any_of(results.begin(), results.end(),
+        [](const NameSuggestion& r) { return r.distance == 0; });
+    if (hasLiteral)
+        results.erase(std::remove_if(results.begin(), results.end(),
+            [](const NameSuggestion& r) { return r.distance != 0; }), results.end());
+    std::stable_sort(results.begin(), results.end(), [](const NameSuggestion& a, const NameSuggestion& b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        auto rank = [](const char* kind) {
+            std::string k(kind);
+            return k == "exact" ? 0 : k == "prefix" ? 1 : k == "word prefix" ? 2 : k == "name typo" ? 3 : 4;
+        };
+        if (rank(a.kind) != rank(b.kind)) return rank(a.kind) < rank(b.kind);
+        return a.item->name < b.item->name;
+    });
+    if (results.size() > limit) results.resize(limit);
     return results;
 }
 

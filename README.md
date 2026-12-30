@@ -7,7 +7,7 @@ Web file manager (HTML/CSS/JS) backed by a dependency-free C++ server.
 |---|---|
 | General tree | Directory hierarchy (directories have children, files are leaves) |
 | Sorted singly linked list | Each directory's children, always in lexicographic order |
-| BST 1 (Name index) | Global name index: exact / prefix / contains search and in-order alphabetical traversal |
+| BST 1 (Name index) | Global name index: exact / prefix / contains / typo-tolerant search and in-order alphabetical traversal |
 | BST 2 (Size index) | Global file size index: exact and range queries `[min, max]` with branch pruning; duplicate sizes chained in a singly linked list at each node |
 
 ### Backend code map
@@ -47,10 +47,16 @@ Restart without the folder argument to return to the editable in-memory demo dat
 ## API
 GET  /api/tree · /api/list?path= · /api/resolve?path= · /api/stats?path=
 GET  /api/search?q=&mode=exact|prefix|contains
+GET  /api/search?q=&mode=fuzzy
 GET  /api/search?mode=size_range&min=&max= · /api/search?mode=size_exact&size=
 GET  /api/traverse?order=preorder|postorder|levelorder|lexicographic&path=
 GET  /api/read?path=
 POST /api/create?parent=&name=&type=file|dir&size= · /api/delete?path= · /api/rename?path=&newName= · /api/move?path=&dest= · /api/write?path= (content in form body) · /api/reset
+
+### Typo-tolerant search
+
+Literal word-start matches are shown first. If any exist, approximate matches are omitted to keep short searches focused.
+Select **Typo tolerant** in Name Search to find up to eight nearby names. Name starts and word starts after separators or camel-case transitions are checked, so `git` can suggest `.gitignore` and `gti` can suggest it with one edit. One- and two-byte queries match word starts only. Use **Contains** to search anywhere within a name. When an exact, prefix, or contains search has no matches, the page also shows suggestions. Results are ranked using dynamic-programming optimal string alignment distance, counting insertion, deletion, substitution, and adjacent swaps. ASCII letters are compared without case sensitivity. The maximum distance is 1 for queries up to 4 bytes, 2 up to 8 bytes, and 3 thereafter. Typo queries are limited to 255 bytes. The API returns suggestions as nodes with their edit distances and match kinds.
 
 ## Complexity (n = nodes, k = children in one directory, d = depth, h = BST height, r = range matches)
 | Operation | Time |
@@ -59,6 +65,7 @@ POST /api/create?parent=&name=&type=file|dir&size= · /api/delete?path= · /api/
 | Path search | O(d·k) |
 | Exact name search (BST 1) | O(h) average O(log n), worst O(n) |
 | Prefix search (BST 1) | O(h + matches) |
+| Typo search (BST 1) | O(n·m·l + s log s) worst case, for n keys, query length m, name length l and s matching entries |
 | Size range search (BST 2) | O(h + r) with branch pruning |
 | Exact size search (BST 2) | O(h + duplicate files in linked list) |
 | Delete subtree of m nodes | O(m·h) |
