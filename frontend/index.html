@@ -244,6 +244,8 @@ h1{color:#fff;text-shadow:0 2px 14px rgba(43,24,80,.35)}
       <div class="toolbar">
         <button class="btn b-teal" id="newDir"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New Folder</button>
         <button class="btn b-violet" id="newFile"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New File</button>
+        <button class="btn b-teal" id="uploadBtn">⬆ Upload &amp; Categorize</button>
+        <input type="file" id="uploadInput" multiple hidden>
         <button class="btn ghost" id="upBtn">↑ Up</button>
         <span class="grow"></span>
         <span class="hint">Double-click a folder to open · right-click for actions</span>
@@ -750,6 +752,82 @@ async function createItem(type) {
 }
 $('#newDir').onclick = guard(() => createItem('dir'));
 $('#newFile').onclick = guard(() => createItem('file'));
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+$('#uploadBtn').onclick = () => $('#uploadInput').click();
+$('#uploadInput').onchange = guard(async e => {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length) return;
+  const btn = $('#uploadBtn');
+  btn.disabled = true; btn.textContent = 'Uploading & Categorizing…';
+  try {
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        toast(`${file.name} is larger than 10 MB`, 'err');
+        continue;
+      }
+      const buf = await file.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      if (browserDirHandle) {
+        const dir = await getDirHandle(cwd);
+        const fh = await dir.getFileHandle(file.name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(buf);
+        await w.close();
+        const origPath = joinPath(cwd, file.name);
+        await api(`/api/create?parent=${enc(cwd)}&name=${enc(file.name)}&type=file&size=${file.size}`, true);
+        const catRes = await api('/api/categorize', true, {
+          __json: { file_path: origPath, filename: file.name, file_size: file.size, content_base64: b64, force: true }
+        });
+        const rec = catRes.file;
+        if (rec.classification_status === 'auto_categorized') {
+          const catName = rec.category.replace(/[\\/]/g, '-');
+          const subName = rec.subcategory.replace(/[\\/]/g, '-');
+          const catDirHandle = await dir.getDirectoryHandle(catName, { create: true });
+          await catDirHandle.getDirectoryHandle(subName, { create: true });
+          const catPath = joinPath(cwd, catName);
+          const subPath = joinPath(catPath, subName);
+          await api(`/api/create?parent=${enc(cwd)}&name=${enc(catName)}&type=dir`, true).catch(() => {});
+          await api(`/api/create?parent=${enc(catPath)}&name=${enc(subName)}&type=dir`, true).catch(() => {});
+          await moveDiskEntry(origPath, subPath, file.name, false);
+          await api(`/api/move?path=${enc(origPath)}&dest=${enc(subPath)}`, true);
+          toast(`${file.name} → ${subPath}/${file.name}`, 'ok bow');
+        } else if (rec.classification_status === 'sensitive_pending') {
+          toast(`${file.name} flagged as sensitive — review in Smart Categories`, 'err');
+        } else {
+          toast(`${file.name} uploaded (${rec.classification_status.replace('_', ' ')})`, 'ok');
+        }
+      } else {
+        const res = await api('/api/upload', true, {
+          parent: cwd, filename: file.name, content_base64: b64, organize: 'true'
+        });
+        const rec = res.nlp && res.nlp.file;
+        if (res.organized) {
+          toast(`${file.name} → ${res.finalPath}`, 'ok bow');
+        } else if (rec && rec.classification_status === 'sensitive_pending') {
+          toast(`${file.name} flagged as sensitive — review in Smart Categories`, 'err');
+        } else if (rec) {
+          toast(`${file.name} uploaded (${rec.category} / ${rec.subcategory} · ${rec.classification_status.replace('_', ' ')})`, 'ok');
+        } else {
+          toast(`${file.name} uploaded`, 'ok');
+        }
+      }
+    }
+    await loadExplorer();
+  } finally {
+    btn.disabled = false; btn.textContent = '⬆ Upload & Categorize';
+  }
+});
 const renItem = guard(async n => {
   const r = await dialog({ title: 'Rename', text: n.path, fields: [{ id: 'name', label: 'New name', value: n.name }], ok: 'Rename', tone: 'b-teal' });
   if (!r) return;

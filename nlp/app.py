@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
+import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -56,6 +58,7 @@ def categorize_single_file(
     file_size: int = 0,
     last_modified_ts: float = 0.0,
     inline_content: Optional[str] = None,
+    content_base64: Optional[str] = None,
     force: bool = False,
     sensitive_override: bool = False,
     enforce_path_auth: bool = True,
@@ -174,6 +177,50 @@ def categorize_single_file(
     extract_error = ""
     if inline_content is not None:
         extracted_text = inline_content[:80_000]
+    elif content_base64 is not None:
+        tmp_path = None
+        try:
+            raw_bytes = base64.b64decode(content_base64, validate=False)
+            file_size = len(raw_bytes)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext or ".bin") as tf:
+                tf.write(raw_bytes)
+                tmp_path = tf.name
+            ext_res = extract_content(tmp_path, [], enforce_auth=False)
+            if not ext_res.success:
+                return db.upsert_file_classification(
+                    {
+                        "file_id": file_id,
+                        "original_filename": fname,
+                        "file_path": file_path,
+                        "file_extension": ext,
+                        "file_size": file_size,
+                        "content_hash": "",
+                        "privacy_mode": "smart",
+                        "category_id": "others-uncategorized",
+                        "category": "Others",
+                        "subcategory": "Uncategorized",
+                        "similarity_score": 0.0,
+                        "score_margin": 0.0,
+                        "top_suggestions_json": "[]",
+                        "classification_status": "error",
+                        "sensitive_flag": 0,
+                        "sensitive_types_json": "[]",
+                        "sensitive_approved": 0,
+                        "user_correction_flag": 0,
+                        "last_modified_ts": last_modified_ts,
+                        "last_classification_ts": time.time(),
+                        "model_version": settings["model_version"],
+                        "error_message": ext_res.error,
+                    }
+                )
+            extracted_text = ext_res.text
+            extract_error = ext_res.error
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
     elif disk_mode:
         ext_res = extract_content(file_path, AUTHORIZED_ROOTS, enforce_auth=enforce_path_auth)
         if not ext_res.success:
@@ -319,6 +366,7 @@ class FileInput(BaseModel):
     file_size: int = 0
     last_modified_ts: float = 0.0
     content: Optional[str] = None
+    content_base64: Optional[str] = None
     force: bool = False
 
 
@@ -397,8 +445,9 @@ def categorize(body: FileInput) -> Dict[str, Any]:
         file_size=body.file_size,
         last_modified_ts=body.last_modified_ts,
         inline_content=body.content,
+        content_base64=body.content_base64,
         force=body.force,
-        enforce_path_auth=(body.content is None and os.path.exists(body.file_path)),
+        enforce_path_auth=(body.content is None and body.content_base64 is None and os.path.exists(body.file_path)),
     )
     return {"ok": True, "file": rec}
 

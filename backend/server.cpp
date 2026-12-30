@@ -337,6 +337,67 @@ static void collectFilesJson(const Node* n, std::string& out, bool& first) {
     for (const Node* c = n->firstChild; c; c = c->next) collectFilesJson(c, out, first);
 }
 
+static std::string b64Decode(const std::string& in) {
+    static const int T[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    };
+    std::string out;
+    int val = 0, valb = -8;
+    for (unsigned char c : in) {
+        if (T[c] == -1) continue;
+        val = (val << 6) + T[c];
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(char((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+static std::string jsonGetStr(const std::string& json, const std::string& key) {
+    std::string pat = "\"" + key + "\":\"";
+    size_t pos = json.find(pat);
+    if (pos == std::string::npos) return "";
+    pos += pat.size();
+    std::string out;
+    while (pos < json.size() && json[pos] != '"') {
+        if (json[pos] == '\\' && pos + 1 < json.size()) {
+            char nx = json[pos + 1];
+            if (nx == 'n') out += '\n';
+            else if (nx == 'r') out += '\r';
+            else if (nx == 't') out += '\t';
+            else out += nx;
+            pos += 2;
+        } else {
+            out += json[pos++];
+        }
+    }
+    return out;
+}
+
+static bool ensureDirOnFs(FileSystem& fs, const std::string& parentPath, const std::string& dirName, std::string& err) {
+    Node* parent = fs.resolve(parentPath, err);
+    if (!parent || !parent->isDir) return false;
+    if (FileSystem::findChild(parent, dirName)) return true;
+    if (g_liveFolder) {
+        std::filesystem::path pPath;
+        if (!diskPathForNode(parent, pPath, err)) return false;
+        std::error_code ec;
+        std::filesystem::create_directory(pPath / dirName, ec);
+        if (ec && ec != std::errc::file_exists) { err = "Could not create category directory"; return false; }
+        return refreshAfterDiskChange(err);
+    }
+    return fs.create(parentPath, dirName, true, 0, err) == 0;
+}
+
 // ------------------------------------------------------------------------ API
 static Resp api(const std::string& method, const std::string& route, Query& q,
                 const std::string& rawBody = "", const std::string& rawQuery = "") {
@@ -349,6 +410,85 @@ static Resp api(const std::string& method, const std::string& route, Query& q,
     if (route == "/api/health") return ok("{\"ok\":true}");
 
     // ---- Intelligent Auto-Categorization endpoints (proxied to local Python NLP sidecar)
+    if (route == "/api/upload") {
+        if (!post) return fail(405, "Use POST for this endpoint");
+        std::string parentPath = need("parent").empty() ? "/" : need("parent");
+        std::string fname = need("filename");
+        std::string b64 = need("content_base64");
+        bool organize = need("organize") != "false" && need("organize") != "0";
+        if (!FileSystem::validName(fname, err)) return fail(400, err);
+        Node* parent = fs.resolve(parentPath, err);
+        if (!parent) return fail(404, err);
+        if (!parent->isDir) return fail(400, "Target parent must be a directory");
+        if (FileSystem::findChild(parent, fname)) return fail(409, "'" + fname + "' already exists in " + parentPath);
+
+        std::string rawBytes = b64Decode(b64);
+        std::string origPath = parentPath == "/" ? "/" + fname : parentPath + "/" + fname;
+        std::string diskOrVirtualPath = origPath;
+
+        if (g_liveFolder) {
+            std::filesystem::path pPath;
+            if (!diskPathForNode(parent, pPath, err)) return fail(403, err);
+            std::filesystem::path target = pPath / fname;
+            std::ofstream out(target, std::ios::binary | std::ios::out);
+            if (!out || !out.write(rawBytes.data(), static_cast<std::streamsize>(rawBytes.size())))
+                return fail(500, "Could not write uploaded file to disk");
+            out.close();
+            if (!refreshAfterDiskChange(err)) return fail(500, err);
+            diskOrVirtualPath = target.string();
+            nlpProxy("POST", "/authorize_root", "{\"root_dir\":" + js(g_sourceRoot) + ",\"watch\":true}");
+        } else {
+            int rc = fs.create(parentPath, fname, false, static_cast<long long>(rawBytes.size()), err);
+            if (rc) return fail(rc, err);
+        }
+
+        std::string nlpPayload = "{\"file_path\":" + js(diskOrVirtualPath) + ",\"filename\":" + js(fname) +
+                                 ",\"file_size\":" + std::to_string(rawBytes.size()) +
+                                 ",\"content_base64\":" + js(b64) + ",\"force\":true}";
+        Resp nlpResp = nlpProxy("POST", "/categorize", nlpPayload);
+        if (nlpResp.code != 200) {
+            return ok("{\"ok\":true,\"finalPath\":" + js(origPath) + ",\"organized\":false,\"nlpError\":" + js(nlpResp.body) + "}");
+        }
+
+        std::string status = jsonGetStr(nlpResp.body, "classification_status");
+        std::string cat = jsonGetStr(nlpResp.body, "category");
+        std::string subcat = jsonGetStr(nlpResp.body, "subcategory");
+        auto cleanSeg = [](std::string s) {
+            for (char& ch : s) if (ch == '/' || ch == '\\') ch = '-';
+            return s;
+        };
+        cat = cleanSeg(cat);
+        subcat = cleanSeg(subcat);
+
+        std::string finalPath = origPath;
+        bool organized = false;
+        if (organize && status == "auto_categorized" && !cat.empty() && !subcat.empty()) {
+            std::string catDir = parentPath == "/" ? "/" + cat : parentPath + "/" + cat;
+            std::string subDir = catDir + "/" + subcat;
+            if (ensureDirOnFs(fs, parentPath, cat, err) && ensureDirOnFs(fs, catDir, subcat, err)) {
+                if (g_liveFolder) {
+                    Node* fileNode = g_fs->resolve(origPath, err);
+                    Node* destNode = g_fs->resolve(subDir, err);
+                    std::filesystem::path srcP, dstP;
+                    if (fileNode && destNode && diskPathForNode(fileNode, srcP, err) && diskPathForNode(destNode, dstP, err)) {
+                        std::error_code ec;
+                        std::filesystem::rename(srcP, dstP / fname, ec);
+                        if (!ec && refreshAfterDiskChange(err)) {
+                            finalPath = subDir + "/" + fname;
+                            organized = true;
+                        }
+                    }
+                } else {
+                    if (fs.move(origPath, subDir, err) == 0) {
+                        finalPath = subDir + "/" + fname;
+                        organized = true;
+                    }
+                }
+            }
+        }
+        return ok("{\"ok\":true,\"finalPath\":" + js(finalPath) + ",\"organized\":" +
+                  (organized ? "true" : "false") + ",\"nlp\":" + nlpResp.body + "}");
+    }
     if (route == "/api/scan_existing") {
         if (!post) return fail(405, "Use POST for this endpoint");
         if (g_liveFolder) {
@@ -1001,7 +1141,7 @@ static void handle(int fd) {
         if (key == "content-length") contentLength = (size_t)std::strtoull(val.c_str(), nullptr, 10);
         else if (key == "content-type") contentType = val;
     }
-    constexpr size_t maxRequestBody = 1024 * 1024 + 65536;
+    constexpr size_t maxRequestBody = 16 * 1024 * 1024;
     if (contentLength > maxRequestBody) {
         std::string response = "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send(fd, response.data(), response.size(), MSG_NOSIGNAL);
