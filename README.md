@@ -41,8 +41,36 @@ Pass a folder path as the third argument. The app checks the folder every 1.5 se
 
 Restart without the folder argument to return to the editable in-memory demo dataset.
 
-## Tests (57 normal / boundary / failure / second BST cases)
-    g++ -std=c++17 -o tests tests.cpp bst.cpp linkedlist.cpp && ./tests
+## Tests (56 C++ DSA cases + 11 NLP Auto-Categorization cases)
+    cd backend && g++ -std=c++17 -o tests tests.cpp bst.cpp linkedlist.cpp && ./tests
+    python3 nlp/test_categorization.py
+
+## Intelligent Auto-Categorization (Local NLP + Embeddings)
+The system includes a local-only **Smart Categories** engine (`nlp/`) powered by `sentence-transformers` (`all-MiniLM-L6-v2`), `scikit-learn` cosine similarity, and SQLite (`.filesystem-data/ifs_categories.db`), proxied through the C++ server.
+
+- **Virtual categorization by default**: Original files are never moved, renamed, or deleted during categorization.
+- **Content extraction**: PDF (`PyMuPDF`), DOCX (`python-docx`), PPTX (`python-pptx`), XLSX (`openpyxl`), CSV (`pandas`), TXT/code, and PNG/JPG (`pytesseract` when `tesseract` is installed).
+- **Privacy & security**: Supports **Smart Mode**, **Metadata Only Mode**, and **Restricted Mode**. Screens content locally with Regex + Microsoft Presidio before indexing.
+- **Thresholds** (configurable in `nlp/categories_config.json` and SQLite `app_settings`):
+  - Similarity `>= 0.65` and margin `>= 0.10` → Auto-categorize
+  - Similarity `>= 0.40` (uncertain) → Request user review (top 3 suggestions)
+  - Similarity `< 0.40` → Uncategorized
+
+### Run with Auto-Categorization on macOS
+```bash
+# 1. Install Python dependencies (and optionally Tesseract for image OCR)
+pip3 install -r nlp/requirements.txt
+brew install tesseract  # optional, for PNG/JPG OCR
+
+# 2. Build the C++ backend
+cd backend && g++ -O2 -std=c++17 -o ifs server.cpp bst.cpp linkedlist.cpp && cd ..
+
+# 3. Start both the NLP sidecar (:8001) and C++ server (:8080)
+chmod +x start.sh
+./start.sh
+# Or monitor a local folder:
+./start.sh "/path/to/folder"
+```
 
 ## API
 GET  /api/tree · /api/list?path= · /api/resolve?path= · /api/stats?path=

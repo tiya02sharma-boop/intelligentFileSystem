@@ -11,6 +11,7 @@ typedef int ssize_t;
 #define close closesocket
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -248,8 +249,97 @@ static bool refreshAfterDiskChange(std::string& err) {
     return true;
 }
 
+// ------------------------------------------------------------ NLP Sidecar Proxy
+static Resp nlpProxy(const std::string& method, const std::string& nlpPath,
+                     const std::string& body = "", const std::string& contentType = "application/json") {
+    const char* hostEnv = std::getenv("IFS_NLP_HOST");
+    const char* portEnv = std::getenv("IFS_NLP_PORT");
+    std::string host = hostEnv && *hostEnv ? hostEnv : "127.0.0.1";
+    int port = portEnv && *portEnv ? atoi(portEnv) : 8001;
+
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    std::string portStr = std::to_string(port);
+    if (getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) != 0 || !res) {
+        return fail(503, "NLP categorization service is unreachable (" + host + ":" + portStr + ")");
+    }
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0) {
+        freeaddrinfo(res);
+        return fail(503, "Failed to create socket for NLP service");
+    }
+#ifdef _WIN32
+    DWORD tv = 30000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+#else
+    timeval tv{30, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#endif
+    if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) {
+        close(fd);
+        freeaddrinfo(res);
+        return fail(503, "NLP categorization service is not running. Start nlp/app.py on port " + portStr);
+    }
+    freeaddrinfo(res);
+
+    std::ostringstream req;
+    req << method << " " << nlpPath << " HTTP/1.1\r\n"
+        << "Host: " << host << ":" << portStr << "\r\n"
+        << "Content-Type: " << (contentType.empty() ? "application/json" : contentType) << "\r\n"
+        << "Content-Length: " << body.size() << "\r\n"
+        << "Connection: close\r\n\r\n"
+        << body;
+    std::string out = req.str();
+    size_t sent = 0;
+    while (sent < out.size()) {
+        ssize_t n = send(fd, out.data() + sent, out.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) break;
+        sent += n;
+    }
+
+    std::string rawResp;
+    char buf[4096];
+    for (;;) {
+        ssize_t n = recv(fd, buf, sizeof buf, 0);
+        if (n <= 0) break;
+        rawResp.append(buf, n);
+    }
+    close(fd);
+
+    size_t hdrEnd = rawResp.find("\r\n\r\n");
+    if (hdrEnd == std::string::npos) return fail(502, "Invalid response from NLP service");
+    int code = 200;
+    size_t sp1 = rawResp.find(' ');
+    if (sp1 != std::string::npos) code = atoi(rawResp.c_str() + sp1 + 1);
+    Resp r;
+    r.code = code;
+    r.type = "application/json; charset=utf-8";
+    r.body = rawResp.substr(hdrEnd + 4);
+    return r;
+}
+
+static void collectFilesJson(const Node* n, std::string& out, bool& first) {
+    if (!n) return;
+    if (!n->isDir) {
+        std::string fpath = FileSystem::pathOf(n);
+        if (g_liveFolder) {
+            std::filesystem::path dp;
+            std::string err;
+            if (diskPathForNode(n, dp, err)) fpath = dp.string();
+        }
+        if (!first) out += ",";
+        first = false;
+        out += "{\"file_path\":" + js(fpath) + ",\"filename\":" + js(n->name) +
+               ",\"file_size\":" + std::to_string(n->size) + "}";
+        return;
+    }
+    for (const Node* c = n->firstChild; c; c = c->next) collectFilesJson(c, out, first);
+}
+
 // ------------------------------------------------------------------------ API
-static Resp api(const std::string& method, const std::string& route, Query& q) {
+static Resp api(const std::string& method, const std::string& route, Query& q,
+                const std::string& rawBody = "", const std::string& rawQuery = "") {
     refreshLiveFolderIfDue();
     FileSystem& fs = *g_fs;
     std::string err;
@@ -257,6 +347,48 @@ static Resp api(const std::string& method, const std::string& route, Query& q) {
     bool post = method == "POST";
 
     if (route == "/api/health") return ok("{\"ok\":true}");
+
+    // ---- Intelligent Auto-Categorization endpoints (proxied to local Python NLP sidecar)
+    if (route == "/api/scan_existing") {
+        if (!post) return fail(405, "Use POST for this endpoint");
+        if (g_liveFolder) {
+            nlpProxy("POST", "/authorize_root", "{\"root_dir\":" + js(g_sourceRoot) + ",\"watch\":true}");
+        }
+        std::string json = "{\"background\":true,\"files\":[";
+        bool first = true;
+        collectFilesJson(fs.root, json, first);
+        json += "]}";
+        return nlpProxy("POST", "/categorize/batch", json);
+    }
+    if (route == "/api/categorize_node") {
+        if (!post) return fail(405, "Use POST for this endpoint");
+        Node* node = fs.resolve(need("path"), err);
+        if (!node) return fail(404, err);
+        if (node->isDir) return fail(400, "Choose a file to categorize");
+        std::string fpath = FileSystem::pathOf(node);
+        if (g_liveFolder) {
+            std::filesystem::path dp;
+            if (!diskPathForNode(node, dp, err)) return fail(403, err);
+            fpath = dp.string();
+            nlpProxy("POST", "/authorize_root", "{\"root_dir\":" + js(g_sourceRoot) + ",\"watch\":true}");
+        }
+        std::string payload = "{\"file_path\":" + js(fpath) + ",\"filename\":" + js(node->name) +
+                              ",\"file_size\":" + std::to_string(node->size);
+        if (!need("content").empty()) payload += ",\"content\":" + js(need("content"));
+        if (need("force") == "true" || need("force") == "1") payload += ",\"force\":true";
+        payload += "}";
+        return nlpProxy("POST", "/categorize", payload);
+    }
+    if (route == "/api/categorize" || route == "/api/categorize/batch" ||
+        route == "/api/categories" || route.rfind("/api/categories/", 0) == 0 ||
+        route.rfind("/api/files/", 0) == 0 || route == "/api/feedback" ||
+        route == "/api/recategorize" || route == "/api/privacy/approve" ||
+        route == "/api/settings" || route == "/api/personalization" ||
+        route.rfind("/api/jobs/", 0) == 0 || route == "/api/nlp/health") {
+        std::string nlpPath = route == "/api/nlp/health" ? "/health" : route.substr(4);
+        if (!rawQuery.empty()) nlpPath += "?" + rawQuery;
+        return nlpProxy(method, nlpPath, rawBody);
+    }
     if (route == "/api/mode") return ok("{\"ok\":true,\"liveFolder\":" + std::string(g_liveFolder ? "true" : "false") + ",\"sourceRoot\":" + js(g_sourceRoot) + ",\"revision\":" + std::to_string(g_folderRevision) + "}");
     if (route == "/api/tree") {
         std::string o = "{\"ok\":true,\"tree\":";
@@ -854,6 +986,7 @@ static void handle(int fd) {
     size_t headerEnd = req.find("\r\n\r\n");
     if (headerEnd == std::string::npos) { close(fd); return; }
     size_t contentLength = 0;
+    std::string contentType;
     std::istringstream headerStream(req.substr(0, headerEnd));
     std::string headerLine;
     while (std::getline(headerStream, headerLine)) {
@@ -862,7 +995,11 @@ static void handle(int fd) {
         if (colon == std::string::npos) continue;
         std::string key = headerLine.substr(0, colon);
         std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-        if (key == "content-length") contentLength = (size_t)std::strtoull(headerLine.substr(colon + 1).c_str(), nullptr, 10);
+        std::string val = headerLine.substr(colon + 1);
+        size_t firstNonSpace = val.find_first_not_of(" \t");
+        if (firstNonSpace != std::string::npos) val = val.substr(firstNonSpace);
+        if (key == "content-length") contentLength = (size_t)std::strtoull(val.c_str(), nullptr, 10);
+        else if (key == "content-type") contentType = val;
     }
     constexpr size_t maxRequestBody = 1024 * 1024 + 65536;
     if (contentLength > maxRequestBody) {
@@ -898,16 +1035,20 @@ static void handle(int fd) {
             }
         };
         parseParams(qs);
-        if (method == "POST" && contentLength > 0 && req.size() >= bodyStart + contentLength)
-            parseParams(req.substr(bodyStart, contentLength));
+        std::string rawBody;
+        if (contentLength > 0 && req.size() >= bodyStart + contentLength) {
+            rawBody = req.substr(bodyStart, contentLength);
+            if (method == "POST" && contentType.find("application/json") == std::string::npos)
+                parseParams(rawBody);
+        }
         path = urlDecode(path);
-        r = path.rfind("/api/", 0) == 0 ? api(method, path, q) : (method == "GET" ? serveStatic(path) : fail(405, "Method not allowed"));
+        r = path.rfind("/api/", 0) == 0 ? api(method, path, q, rawBody, qs) : (method == "GET" ? serveStatic(path) : fail(405, "Method not allowed"));
         std::cout << method << " " << path << " -> " << r.code << "\n";
     }
     std::ostringstream h;
     h << "HTTP/1.1 " << r.code << " " << reason(r.code) << "\r\nContent-Type: " << r.type
       << "\r\nContent-Length: " << r.body.size() << "\r\nCache-Control: no-store"
-      << "\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS"
+      << "\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS"
       << "\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n";
     std::string out = h.str() + r.body;
     size_t sent = 0;
@@ -944,7 +1085,10 @@ int main(int argc, char** argv) {
     a.sin_port = htons(port);
     if (bind(srv, (sockaddr*)&a, sizeof a) < 0 || listen(srv, 16) < 0) { perror("bind/listen"); return 1; }
     std::cout << "Intelligent File System running at http://localhost:" << port << "  (frontend: " << g_web << ")\n";
-    if (g_liveFolder) std::cout << "Live folder: " << g_sourceRoot << "\n";
+    if (g_liveFolder) {
+        std::cout << "Live folder: " << g_sourceRoot << "\n";
+        nlpProxy("POST", "/authorize_root", "{\"root_dir\":" + js(g_sourceRoot) + ",\"watch\":true}");
+    }
     for (;;) {
         int fd = accept(srv, nullptr, nullptr);
         if (fd < 0) continue;

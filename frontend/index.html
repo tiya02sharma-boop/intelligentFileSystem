@@ -229,6 +229,7 @@ h1{color:#fff;text-shadow:0 2px 14px rgba(43,24,80,.35)}
     <button class="nav" data-view="traverse"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M8 12h12M12 18h8"/></svg></span>Traversals</button>
     <button class="nav" data-view="stats"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></span>Statistics</button>
     <button class="nav" data-view="bench"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>Benchmark</button>
+    <button class="nav" data-view="categories"><span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg></span>Smart Categories</button>
     <div class="side-foot">C++ backend<div class="chips"><span class="chip">Tree</span><span class="chip">Linked List</span><span class="chip">2× BST</span></div>
       <button class="btn ghost" style="margin-top:14px;padding:7px 12px;font-size:12.5px;width:100%;justify-content:center" id="openLocalBtn">📂 Open local folder</button>
       <button class="btn ghost" style="margin-top:8px;padding:7px 12px;font-size:12.5px;width:100%;justify-content:center" id="resetBtn">↺ Reset demo data</button></div>
@@ -380,6 +381,64 @@ h1{color:#fff;text-shadow:0 2px 14px rgba(43,24,80,.35)}
         </div>
       </div>
     </section>
+
+    <!-- ================= SMART CATEGORIES ================= -->
+    <section class="view" id="view-categories">
+      <h1>Smart Categories (NLP)</h1>
+      <p class="sub">Virtual categorization using local <code>all-MiniLM-L6-v2</code> embeddings and cosine similarity. Original files remain untouched in their original locations.</p>
+
+      <div class="note" id="catPrivacyBanner" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <b>Privacy &amp; Personalization</b><br>
+          <small id="catPrivacyDesc">Smart Mode: local content extraction + sensitive data screening before classification.</small>
+        </div>
+        <div class="row" style="align-items:center;gap:8px">
+          <select id="privacyModeSel" style="padding:7px 12px;border-radius:99px;font-size:12.5px;font-weight:600">
+            <option value="smart">Smart Mode (Content + Screening)</option>
+            <option value="metadata_only">Metadata Only Mode</option>
+            <option value="restricted">Restricted Mode (No Indexing)</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;background:#fff;padding:7px 12px;border-radius:99px;border:1px solid var(--line)">
+            <input type="checkbox" id="personalizeChk"> Personalize (KNN)
+          </label>
+          <button class="btn ghost" id="clearPersBtn" style="padding:6px 12px;font-size:12px">Clear History</button>
+        </div>
+      </div>
+
+      <div class="stats" id="catStats"></div>
+
+      <div class="toolbar">
+        <button class="btn b-teal" id="scanAllBtn">✦ Scan Existing Files</button>
+        <button class="btn b-violet" id="newCatBtn">+ Create Category</button>
+        <button class="btn ghost" id="refreshCatBtn">↻ Refresh</button>
+        <span class="grow"></span>
+        <div class="seg" id="catTabSeg">
+          <button data-tab="all" class="on">All</button>
+          <button data-tab="review">Needs Review</button>
+          <button data-tab="sensitive">Sensitive</button>
+          <button data-tab="uncategorized">Uncategorized</button>
+        </div>
+      </div>
+
+      <div id="catProgressWrap" class="panel" style="display:none;margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+          <b id="catProgressLabel">Scanning files…</b>
+          <span id="catProgressCount" class="hint" style="color:var(--muted)">0 / 0</span>
+        </div>
+        <div class="bar"><i id="catProgressBar" style="width:0%"></i></div>
+      </div>
+
+      <div class="explorer">
+        <div class="panel">
+          <h3>Categories &amp; Subcategories</h3>
+          <div id="catTree" class="list" style="gap:6px"></div>
+        </div>
+        <div>
+          <div id="catListHeader" class="note" style="display:none"></div>
+          <div id="catFilesList" class="list"></div>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -396,14 +455,23 @@ let browserDirHandle = null;
 const isLocalWritable = () => liveFolderMode || !!browserDirHandle;
 
 /* ---------- helpers */
-async function api(path, post = false, params = null) {
+async function api(path, post = false, params = null, methodOverride = null) {
   let res;
-  const options = { method: post ? 'POST' : 'GET' };
-  if (params) { options.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; options.body = new URLSearchParams(params).toString(); }
+  const method = methodOverride || (post ? 'POST' : 'GET');
+  const options = { method };
+  if (params) {
+    if (params.__json) {
+      options.headers = { 'Content-Type': 'application/json' };
+      options.body = JSON.stringify(params.__json);
+    } else {
+      options.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+      options.body = new URLSearchParams(params).toString();
+    }
+  }
   try { res = await fetch(API + path, options); }
   catch { throw new Error('Cannot reach the C++ server. Is ./ifs running?'); }
   const j = await res.json();
-  if (!j.ok) throw new Error(j.error || 'Request failed');
+  if (!j.ok) throw new Error(j.error || j.detail || 'Request failed');
   return j;
 }
 function toast(msg, kind = 'ok') {
@@ -465,6 +533,7 @@ function show(v) {
   if (v === 'explorer') loadExplorer().catch(e => toast(e.message, 'err'));
   if (v === 'traverse' || v === 'stats') fillDirSelects().catch(e => toast(e.message, 'err'));
   if (v === 'stats') loadStats().catch(e => toast(e.message, 'err'));
+  if (v === 'categories') loadSmartCategories().catch(e => toast(e.message, 'err'));
 }
 
 /* ---------- explorer */
@@ -669,6 +738,14 @@ async function createItem(type) {
   }
   await api(`/api/create?parent=${enc(cwd)}&name=${enc(r.name)}&type=${type}&size=${enc(byteSize)}`, true,
     liveFolderMode && type === 'file' ? { content: r.content || '' } : null);
+  if (type === 'file') {
+    const fpath = joinPath(cwd, r.name);
+    if (browserDirHandle) {
+      api('/api/categorize', true, { __json: { file_path: fpath, filename: r.name, file_size: byteSize, content: r.content || '' } }).catch(() => {});
+    } else {
+      api(`/api/categorize_node?path=${enc(fpath)}`, true).catch(() => {});
+    }
+  }
   toast((type === 'dir' ? 'Folder' : 'File') + ' created' + (browserDirHandle ? ' & saved locally' : ''), 'ok bow'); await loadExplorer(); celebrate(type, r.name, cwd);
 }
 $('#newDir').onclick = guard(() => createItem('dir'));
@@ -718,16 +795,18 @@ const editFile = guard(async n => {
     await w.write(result.content);
     await w.close();
     await api(`/api/update_size?path=${enc(n.path)}&size=${new Blob([result.content]).size}`, true);
+    api('/api/categorize', true, { __json: { file_path: n.path, filename: n.name, file_size: new Blob([result.content]).size, content: result.content, force: true } }).catch(() => {});
   } else {
     await api('/api/write?path=' + enc(n.path), true, { content: result.content });
+    api(`/api/categorize_node?path=${enc(n.path)}&force=true`, true).catch(() => {});
   }
   toast('Saved locally'); await loadExplorer();
 });
 function ctxMenu(e, n) {
   const m = $('#ctx');
-  m.innerHTML = (n.isDir ? '<button data-a="open">Open</button>' : isLocalWritable() ? '<button data-a="edit">Edit file</button>' : '') + '<button data-a="ren">Rename</button><button data-a="mov">Move to…</button><button data-a="del">Delete</button>';
+  m.innerHTML = (n.isDir ? '<button data-a="open">Open</button>' : (isLocalWritable() ? '<button data-a="edit">Edit file</button>' : '') + '<button data-a="cat">Categorize file</button>') + '<button data-a="ren">Rename</button><button data-a="mov">Move to…</button><button data-a="del">Delete</button>';
   m.style.display = 'block'; m.style.left = Math.min(e.clientX, innerWidth - 180) + 'px'; m.style.top = Math.min(e.clientY, innerHeight - 160) + 'px';
-  m.onclick = ev => { const a = ev.target.dataset.a; m.style.display = 'none'; if (a === 'open') go(n.path); if (a === 'edit') editFile(n); if (a === 'ren') renItem(n); if (a === 'mov') movItem(n); if (a === 'del') delItem(n); };
+  m.onclick = ev => { const a = ev.target.dataset.a; m.style.display = 'none'; if (a === 'open') go(n.path); if (a === 'edit') editFile(n); if (a === 'cat') categorizeSingleFromExplorer(n); if (a === 'ren') renItem(n); if (a === 'mov') movItem(n); if (a === 'del') delItem(n); };
 }
 addEventListener('click', () => $('#ctx').style.display = 'none');
 addEventListener('scroll', () => $('#ctx').style.display = 'none', true);
@@ -904,6 +983,345 @@ $('#raceSzRangeBtn').onclick = guard(() => runSizeRace('range'));
 $('#raceSzExact').onkeydown = e => { if (e.key === 'Enter') $('#raceSzExactBtn').click(); };
 $('#raceSzMin').onkeydown = e => { if (e.key === 'Enter') $('#raceSzRangeBtn').click(); };
 $('#raceSzMax').onkeydown = e => { if (e.key === 'Enter') $('#raceSzRangeBtn').click(); };
+
+/* ---------- Smart Categories (NLP Auto-Categorization) */
+let catTab = 'all', selectedCatId = null, categoriesCache = [];
+
+const STATUS_BADGE = {
+  auto_categorized: ['Auto-categorized', 'i1'],
+  needs_review: ['Needs Review', 'i4'],
+  uncategorized: ['Uncategorized', 'i2'],
+  sensitive_pending: ['Sensitive · Action Needed', 'i4'],
+  manual_override: ['Manual Override', 'i3'],
+  restricted: ['Restricted', 'i2'],
+  error: ['Error', 'i4'],
+};
+
+const categorizeSingleFromExplorer = guard(async n => {
+  toast(`Categorizing ${n.name}…`);
+  let d;
+  if (browserDirHandle) {
+    let text = '';
+    try {
+      const dir = await getDirHandle(parentOf(n.path));
+      const fh = await dir.getFileHandle(n.name);
+      const f = await fh.getFile();
+      if (f.size <= 1024 * 1024 && /\.(txt|md|py|cpp|c|h|hpp|java|js|ts|html|css|csv|json|log)$/i.test(n.name)) {
+        text = (await f.text()).slice(0, 20000);
+      }
+    } catch {}
+    d = await api('/api/categorize', true, { __json: { file_path: n.path, filename: n.name, file_size: n.size, content: text, force: true } });
+  } else {
+    d = await api(`/api/categorize_node?path=${enc(n.path)}&force=true`, true);
+  }
+  const f = d.file;
+  toast(`${f.original_filename} → ${f.category} / ${f.subcategory}`);
+});
+
+async function loadSmartCategories() {
+  const [setRes, catRes, allRes] = await Promise.all([
+    api('/api/settings'),
+    api('/api/categories'),
+    api('/api/files/all'),
+  ]);
+  const s = setRes.settings;
+  $('#privacyModeSel').value = s.privacy_mode;
+  $('#personalizeChk').checked = !!s.personalization_enabled;
+  const descMap = {
+    smart: 'Smart Mode: local content extraction + sensitive data screening before classification.',
+    metadata_only: 'Metadata Only Mode: classifies using filename & extension only; files are never opened.',
+    restricted: 'Restricted Mode: files are neither read nor indexed.',
+  };
+  $('#catPrivacyDesc').textContent = descMap[s.privacy_mode] || '';
+
+  categoriesCache = catRes.categories || [];
+  const allFiles = allRes.files || [];
+  const autoCnt = allFiles.filter(f => f.classification_status === 'auto_categorized' || f.classification_status === 'manual_override').length;
+  const revCnt = allFiles.filter(f => f.classification_status === 'needs_review').length;
+  const uncCnt = allFiles.filter(f => f.classification_status === 'uncategorized').length;
+  const senCnt = allFiles.filter(f => f.sensitive_flag && !f.sensitive_approved).length;
+  statCards($('#catStats'), [
+    ['Categorized', autoCnt],
+    ['Needs Review', revCnt],
+    ['Uncategorized', uncCnt],
+    ['Sensitive Pending', senCnt],
+  ]);
+
+  renderCategorySidebar(categoriesCache);
+  await loadCategoryFiles();
+}
+
+function renderCategorySidebar(cats) {
+  const parents = cats.filter(c => !c.parent_id);
+  const subsByParent = {};
+  cats.filter(c => c.parent_id).forEach(c => {
+    (subsByParent[c.parent_id] = subsByParent[c.parent_id] || []).push(c);
+  });
+  const totalByParent = {};
+  parents.forEach(p => {
+    const kids = subsByParent[p.id] || [];
+    totalByParent[p.id] = (p.file_count || 0) + kids.reduce((a, k) => a + (k.file_count || 0), 0);
+  });
+
+  const el = $('#catTree');
+  el.innerHTML = `<div class="trow ${!selectedCatId ? 'cur' : ''}" data-cid=""><span>✦ All Categories</span></div>`;
+  parents.forEach(p => {
+    const kids = subsByParent[p.id] || [];
+    el.innerHTML += `<div class="trow ${selectedCatId === p.id ? 'cur' : ''}" data-cid="${esc(p.id)}" style="justify-content:space-between">
+      <span>❖ ${esc(p.name)}</span>
+      <span class="pill i1" style="font-size:11px;padding:1px 8px">${totalByParent[p.id]}</span>
+    </div>`;
+    kids.forEach(k => {
+      el.innerHTML += `<div class="trow ${selectedCatId === k.id ? 'cur' : ''}" data-cid="${esc(k.id)}" style="padding-left:22px;justify-content:space-between;font-size:13px">
+        <span>↳ ${esc(k.name)}</span>
+        <span class="pill i2" style="font-size:11px;padding:1px 8px">${k.file_count || 0}</span>
+      </div>`;
+    });
+  });
+  $$('#catTree .trow').forEach(r => r.onclick = () => {
+    selectedCatId = r.dataset.cid || null;
+    if (selectedCatId) catTab = 'all';
+    $$('#catTabSeg button').forEach(b => b.classList.toggle('on', b.dataset.tab === catTab));
+    loadSmartCategories().catch(e => toast(e.message, 'err'));
+  });
+}
+
+async function loadCategoryFiles() {
+  let endpoint = '/api/files/all';
+  if (selectedCatId) endpoint = `/api/files/category/${enc(selectedCatId)}`;
+  else if (catTab === 'review') endpoint = '/api/files/review';
+  else if (catTab === 'sensitive') endpoint = '/api/files/sensitive';
+  else if (catTab === 'uncategorized') endpoint = '/api/files/uncategorized';
+
+  const d = await api(endpoint);
+  const files = d.files || [];
+  const hdr = $('#catListHeader');
+  if (selectedCatId) {
+    const cat = categoriesCache.find(c => c.id === selectedCatId);
+    hdr.style.display = 'flex';
+    hdr.style.justifyContent = 'space-between';
+    hdr.style.alignItems = 'center';
+    hdr.innerHTML = `<div><b>${esc(cat ? cat.name : selectedCatId)}</b><br><small>${esc(cat ? cat.description : '')}</small></div>
+      <div class="row" style="gap:6px">
+        <button class="btn ghost" id="editSelCatBtn" style="padding:5px 12px;font-size:12px">Edit</button>
+        ${cat && !cat.is_system ? '<button class="btn b-plum" id="delSelCatBtn" style="padding:5px 12px;font-size:12px">Delete</button>' : ''}
+      </div>`;
+    $('#editSelCatBtn').onclick = guard(() => editCategoryModal(cat));
+    if ($('#delSelCatBtn')) $('#delSelCatBtn').onclick = guard(async () => {
+      await api(`/api/categories/${enc(cat.id)}`, false, null, 'DELETE');
+      selectedCatId = null;
+      toast('Category removed (original files untouched)');
+      await loadSmartCategories();
+    });
+  } else {
+    hdr.style.display = 'none';
+  }
+
+  const list = $('#catFilesList');
+  if (!files.length) {
+    list.innerHTML = `<div class="panel empty" style="color:var(--muted)"><div class="big">✦</div><b>No files in this view</b><p>Click "Scan Existing Files" to run local NLP categorization.</p></div>`;
+    return;
+  }
+
+  list.innerHTML = '';
+  files.forEach((f, i) => {
+    const [stLabel, stPill] = STATUS_BADGE[f.classification_status] || [f.classification_status, 'i2'];
+    const card = document.createElement('div');
+    card.className = 'panel';
+    card.style.padding = '14px 16px';
+    card.style.animationDelay = Math.min(i, 15) * 20 + 'ms';
+
+    const suggHtml = (f.classification_status === 'needs_review' && f.top_suggestions && f.top_suggestions.length)
+      ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+           <span class="hint" style="color:var(--muted)">Suggestions (cosine similarity):</span>
+           ${f.top_suggestions.map(sg => `<button class="crumb" data-pick="${esc(sg.category_id)}" style="font-size:12px;padding:4px 10px">${esc(sg.category)} / ${esc(sg.subcategory)} (${sg.similarity_score.toFixed(3)})</button>`).join('')}
+         </div>` : '';
+
+    const sensHtml = (f.sensitive_flag && !f.sensitive_approved)
+      ? `<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:var(--plum-s);color:var(--plum);font-size:12.5px">
+           <b>Sensitive data flagged:</b> ${esc((f.sensitive_types || []).join(', '))} — Content indexing paused.
+           <button class="btn b-teal" data-approve="1" style="margin-left:8px;padding:4px 12px;font-size:12px">Allow &amp; Categorize</button>
+         </div>` : '';
+
+    card.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:10px;min-width:220px">
+          <div class="fi ${extClass(f.original_filename)}" style="width:36px;height:36px;margin:0;border-radius:11px">${ICON.file}</div>
+          <div>
+            <b>${esc(f.original_filename)}</b> <span class="hint" style="color:var(--muted)">${esc(f.file_extension || 'file')}</span>
+            <div class="hint" style="color:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:11.5px">
+              Virtual: ${esc(f.category)}/${esc(f.subcategory)}/${esc(f.original_filename)} · Original: ${esc(f.file_path)}
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+          <span class="pill ${stPill}" style="background:var(--violet-s)">${esc(stLabel)}</span>
+          <span class="pill i1" style="background:var(--teal-s)" title="Cosine similarity (not calibrated probability)">sim ${Number(f.similarity_score || 0).toFixed(3)}</span>
+          <button class="btn ghost" data-sugg="1" style="padding:5px 10px;font-size:12px">Suggestions</button>
+          <button class="btn ghost" data-chg="1" style="padding:5px 10px;font-size:12px">Change Category</button>
+          <button class="btn ghost" data-recat="1" style="padding:5px 10px;font-size:12px">Re-categorize</button>
+        </div>
+      </div>
+      ${f.error_message && !f.sensitive_flag ? `<div class="hint" style="color:var(--plum);margin-top:6px">${esc(f.error_message)}</div>` : ''}
+      ${suggHtml}${sensHtml}`;
+
+    card.querySelectorAll('[data-pick]').forEach(b => b.onclick = guard(async () => {
+      await api('/api/feedback', true, { __json: { file_id: f.file_id, category_id: b.dataset.pick } });
+      toast('Category updated & feedback saved');
+      await loadSmartCategories();
+    }));
+    if (card.querySelector('[data-approve]')) {
+      card.querySelector('[data-approve]').onclick = guard(async () => {
+        await api('/api/privacy/approve', true, { __json: { file_id: f.file_id, approve: true } });
+        toast('Permission granted; file categorized');
+        await loadSmartCategories();
+      });
+    }
+    card.querySelector('[data-sugg]').onclick = () => showSuggestionsModal(f);
+    card.querySelector('[data-chg]').onclick = guard(() => changeCategoryModal(f));
+    card.querySelector('[data-recat]').onclick = guard(async () => {
+      await api('/api/recategorize', true, { __json: { file_id: f.file_id, force: true } });
+      toast('Re-categorized ' + f.original_filename);
+      await loadSmartCategories();
+    });
+    list.appendChild(card);
+  });
+}
+
+async function showSuggestionsModal(f) {
+  const rows = (f.top_suggestions || []).map((s, idx) =>
+    `${idx + 1}. ${s.category} / ${s.subcategory} — cosine similarity: ${s.similarity_score.toFixed(4)}`
+  ).join('\n') || 'No suggestions available.';
+  await dialog({ title: 'Top 3 Suggestions', text: `${f.original_filename}\n\n${rows}`, ok: 'Close', tone: 'b-teal' });
+}
+
+async function changeCategoryModal(f) {
+  const leafCats = categoriesCache.filter(c => c.parent_id || !categoriesCache.some(x => x.parent_id === c.id));
+  const opts = leafCats.map(c => {
+    const p = categoriesCache.find(x => x.id === c.parent_id);
+    return `${c.id} | ${p ? p.name + ' / ' : ''}${c.name}`;
+  });
+  const r = await dialog({
+    title: 'Change Category',
+    text: `Manual override for ${f.original_filename} (preserved across future scans)`,
+    fields: [{ id: 'cat', label: 'Select Category', options: opts }],
+    ok: 'Save Category',
+    tone: 'b-violet',
+  });
+  if (!r) return;
+  const catId = r.cat.split(' | ')[0];
+  await api('/api/feedback', true, { __json: { file_id: f.file_id, category_id: catId } });
+  toast('Manual category saved');
+  await loadSmartCategories();
+}
+
+async function editCategoryModal(cat) {
+  const r = await dialog({
+    title: 'Edit Category',
+    text: cat.id,
+    fields: [
+      { id: 'name', label: 'Name', value: cat.name },
+      { id: 'description', label: 'Semantic Description (used for embeddings)', multiline: true, value: cat.description },
+    ],
+    ok: 'Save',
+    tone: 'b-teal',
+  });
+  if (!r) return;
+  await api(`/api/categories/${enc(cat.id)}`, false, { __json: { name: r.name, description: r.description } }, 'PUT');
+  toast('Category updated');
+  await loadSmartCategories();
+}
+
+$('#newCatBtn').onclick = guard(async () => {
+  const parents = ['(Top-level category)', ...categoriesCache.filter(c => !c.parent_id).map(c => `${c.id} | ${c.name}`)];
+  const r = await dialog({
+    title: 'Create Category or Subcategory',
+    text: 'Provide a semantic description so all-MiniLM-L6-v2 can match relevant files.',
+    fields: [
+      { id: 'parent', label: 'Parent Category', options: parents },
+      { id: 'name', label: 'Category Name', placeholder: 'e.g. Cybersecurity' },
+      { id: 'description', label: 'Semantic Description', multiline: true, placeholder: 'Network security, encryption, firewalls, penetration testing...' },
+    ],
+    ok: 'Create',
+    tone: 'b-violet',
+  });
+  if (!r) return;
+  const parentId = r.parent.startsWith('(') ? null : r.parent.split(' | ')[0];
+  await api('/api/categories', true, { __json: { name: r.name, description: r.description, parent_id: parentId } });
+  toast('Category created');
+  await loadSmartCategories();
+});
+
+$$('#catTabSeg button').forEach(b => b.onclick = () => {
+  catTab = b.dataset.tab;
+  selectedCatId = null;
+  $$('#catTabSeg button').forEach(x => x.classList.toggle('on', x === b));
+  loadSmartCategories().catch(e => toast(e.message, 'err'));
+});
+
+$('#refreshCatBtn').onclick = guard(loadSmartCategories);
+
+$('#privacyModeSel').onchange = guard(async () => {
+  await api('/api/settings', false, { __json: { privacy_mode: $('#privacyModeSel').value } }, 'PUT');
+  toast('Privacy mode updated');
+  await loadSmartCategories();
+});
+
+$('#personalizeChk').onchange = guard(async () => {
+  await api('/api/settings', false, { __json: { personalization_enabled: $('#personalizeChk').checked } }, 'PUT');
+  toast($('#personalizeChk').checked ? 'Personalization enabled' : 'Personalization paused');
+});
+
+$('#clearPersBtn').onclick = guard(async () => {
+  await api('/api/personalization', false, null, 'DELETE');
+  toast('Personalization history cleared');
+});
+
+$('#scanAllBtn').onclick = guard(async () => {
+  const wrap = $('#catProgressWrap'), bar = $('#catProgressBar'), lbl = $('#catProgressLabel'), cnt = $('#catProgressCount');
+  wrap.style.display = 'block';
+  lbl.textContent = 'Scanning and categorizing files in background…';
+  bar.style.width = '10%';
+  if (browserDirHandle) {
+    const batch = [];
+    async function collectBrowser(dirHandle, pPath, depth) {
+      if (depth > 16 || batch.length >= 500) return;
+      for await (const [, entry] of dirHandle.entries()) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const fp = joinPath(pPath, entry.name);
+        if (entry.kind === 'directory') await collectBrowser(entry, fp, depth + 1);
+        else {
+          const f = await entry.getFile();
+          let txt = '';
+          if (f.size <= 1024 * 1024 && /\.(txt|md|py|cpp|c|h|hpp|java|js|ts|html|css|csv|json|log)$/i.test(entry.name)) {
+            txt = (await f.text()).slice(0, 20000);
+          }
+          batch.push({ file_path: fp, filename: entry.name, file_size: f.size, last_modified_ts: f.lastModified / 1000, content: txt });
+        }
+      }
+    }
+    await collectBrowser(browserDirHandle, '/', 0);
+    cnt.textContent = `${batch.length} files`;
+    const job = await api('/api/categorize/batch', true, { __json: { files: batch, background: true } });
+    await pollJob(job.job_id, bar, cnt);
+  } else {
+    const job = await api('/api/scan_existing', true);
+    await pollJob(job.job_id, bar, cnt);
+  }
+  wrap.style.display = 'none';
+  toast('Scan complete');
+  await loadSmartCategories();
+});
+
+async function pollJob(jobId, bar, cnt) {
+  for (;;) {
+    const j = await api(`/api/jobs/${enc(jobId)}`);
+    const pct = j.total ? Math.round((j.processed / j.total) * 100) : 100;
+    bar.style.width = Math.max(8, pct) + '%';
+    cnt.textContent = `${j.processed} / ${j.total}`;
+    if (j.status === 'completed') break;
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
 
 
 /* ---------- boot */

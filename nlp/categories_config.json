@@ -1,0 +1,212 @@
+{
+  "model_name": "all-MiniLM-L6-v2",
+  "model_version": "all-MiniLM-L6-v2-v1",
+  "thresholds": {
+    "auto_threshold": 0.65,
+    "margin_threshold": 0.10,
+    "review_threshold": 0.40
+  },
+  "categories": [
+    {
+      "id": "academics",
+      "name": "Academics",
+      "description": "University coursework, academic study materials, textbooks, syllabus, exams, and scholarly research.",
+      "subcategories": [
+        {
+          "id": "academics-dsa",
+          "name": "Data Structures and Algorithms",
+          "description": "Binary trees, binary search trees, AVL trees, graphs, BFS, DFS, Dijkstra, shortest path, dynamic programming, sorting, linked lists, stacks, queues, heaps, time and space complexity, big-O notation, recursion."
+        },
+        {
+          "id": "academics-ml",
+          "name": "Machine Learning",
+          "description": "Supervised learning, unsupervised learning, regression, classification, decision trees, random forests, support vector machines, k-means clustering, PCA, feature engineering, cross-validation, scikit-learn, training and test datasets."
+        },
+        {
+          "id": "academics-dl",
+          "name": "Deep Learning",
+          "description": "Neural networks, backpropagation, convolutional neural networks CNN, transformers, attention mechanism, PyTorch, TensorFlow, LSTM, RNN, embeddings, epochs, gradient descent, loss functions."
+        },
+        {
+          "id": "academics-oop",
+          "name": "Object-Oriented Programming",
+          "description": "Classes, objects, inheritance, polymorphism, encapsulation, abstraction, interfaces, virtual functions, constructors, destructors, SOLID principles, design patterns."
+        },
+        {
+          "id": "academics-se",
+          "name": "Software Engineering",
+          "description": "SDLC, agile methodology, scrum, requirements engineering, UML diagrams, software architecture, unit testing, integration testing, CI/CD, version control, system design."
+        },
+        {
+          "id": "academics-math",
+          "name": "Mathematics",
+          "description": "Linear algebra, matrices, eigenvalues, calculus, derivatives, integrals, probability, statistics, Bayes theorem, discrete mathematics, combinatorics, proofs, equations."
+        },
+        {
+          "id": "academics-research",
+          "name": "Research Papers",
+          "description": "Abstract, introduction, methodology, related work, literature review, experimental results, conclusion, references, citations, IEEE, ACM, arXiv preprint, scholarly publication."
+        },
+        {
+          "id": "academics-assignments",
+          "name": "Assignments",
+          "description": "Homework, lab assignment, problem set, submission, due date, rubric, exercise questions, coursework task, student roll number."
+        },
+        {
+          "id": "academics-notes",
+          "name": "Lecture Notes",
+          "description": "Lecture summary, class notes, professor slides, chapter outline, key concepts, definitions, study guide, exam preparation notes."
+        }
+      ]
+    },
+    {
+      "id": "finance",
+      "name": "Finance",
+      "description": "Financial records, money management, taxes, billing, accounting, and monetary transactions.",
+      "subcategories": [
+        {
+          "id": "finance-bills",
+          "name": "Bills",
+          "description": "Utility bill, electricity bill, water bill, internet bill, phone bill, due date, amount payable, billing cycle, service charges."
+        },
+        {
+          "id": "finance-invoices",
+          "name": "Invoices",
+          "description": "Invoice number, tax invoice, GST, subtotal, total amount due, vendor, client billing, payment terms, purchase order."
+        },
+        {
+          "id": "finance-bank",
+          "name": "Bank Statements",
+          "description": "Bank statement, account balance, opening balance, closing balance, debit, credit, transaction history, NEFT, IMPS, UPI, wire transfer."
+        },
+        {
+          "id": "finance-receipts",
+          "name": "Receipts",
+          "description": "Payment receipt, transaction confirmation, order receipt, paid amount, merchant, card payment, checkout summary."
+        }
+      ]
+    },
+    {
+      "id": "career",
+      "name": "Career",
+      "description": "Job search, professional profile, employment documents, hiring, and career growth.",
+      "subcategories": [
+        {
+          "id": "career-resumes",
+          "name": "Resumes",
+          "description": "Curriculum vitae, resume, work experience, education, skills, technical skills, internships, achievements, LinkedIn, GitHub, objective, professional summary."
+        },
+        {
+          "id": "career-cover",
+          "name": "Cover Letters",
+          "description": "Cover letter, hiring manager, dear recruiter, application for the position, motivation, qualifications, why I am a great fit."
+        },
+        {
+          "id": "career-certs",
+          "name": "Certificates",
+          "description": "Certificate of completion, achievement, award, certification, issued by, credential ID, verified course, hackathon winner."
+        },
+        {
+          "id": "career-internships",
+          "name": "Internship Documents",
+          "description": "Internship offer letter, stipend, internship completion certificate, joining letter, mentor feedback, summer internship report."
+        }
+      ]
+    },
+    {
+      "id": "healthcare",
+      "name": "Healthcare",
+      "description": "Medical records, clinical health documents, hospital visits, diagnostics, and wellness.",
+      "subcategories": [
+        {
+          "id": "healthcare-reports",
+          "name": "Medical Reports",
+          "description": "Lab test report, blood test, CBC, hemoglobin, radiology, MRI, X-ray, ultrasound, pathology, diagnostic findings, reference range."
+        },
+        {
+          "id": "healthcare-prescriptions",
+          "name": "Prescriptions",
+          "description": "Medical prescription, Rx, dosage, tablets, capsules, twice daily, doctor signature, pharmacy, medication schedule."
+        }
+      ]
+    },
+    {
+      "id": "personal",
+      "name": "Personal",
+      "description": "Personal records, household documents, travel, and identity paperwork.",
+      "subcategories": [
+        {
+          "id": "personal-docs",
+          "name": "Personal Documents",
+          "description": "Personal letter, journal, diary, travel itinerary, flight ticket, hotel booking, lease agreement, personal checklist."
+        },
+        {
+          "id": "personal-identity",
+          "name": "Identity Documents",
+          "description": "Government ID, passport, driver license, national identity card, voter ID, birth certificate, date of birth, address proof."
+        }
+      ]
+    },
+    {
+      "id": "programming",
+      "name": "Programming",
+      "description": "Software source code, scripts, configuration files, and technical implementation.",
+      "subcategories": [
+        {
+          "id": "programming-python",
+          "name": "Python",
+          "description": "Python script, def, import numpy, pandas, fastapi, pip, requirements, virtualenv, __init__, pytest, python3."
+        },
+        {
+          "id": "programming-cpp",
+          "name": "C++",
+          "description": "C++ source code, #include, iostream, std::vector, pointers, templates, struct, class, g++, cmake, header file."
+        },
+        {
+          "id": "programming-java",
+          "name": "Java",
+          "description": "Java source code, public static void main, package, import java, class, interface, Spring Boot, Maven, Gradle."
+        },
+        {
+          "id": "programming-web",
+          "name": "Web Development",
+          "description": "HTML, CSS, JavaScript, TypeScript, DOM, React, fetch API, REST endpoint, frontend styling, responsive layout, JSON."
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "name": "Projects",
+      "description": "Capstone projects, engineering deliverables, datasets, and project slide decks.",
+      "subcategories": [
+        {
+          "id": "projects-reports",
+          "name": "Project Reports",
+          "description": "Project report, system architecture, problem statement, implementation details, evaluation, future scope, team members, capstone."
+        },
+        {
+          "id": "projects-datasets",
+          "name": "Datasets",
+          "description": "Tabular dataset, CSV columns, training data, rows and features, JSON records, Excel spreadsheet data, benchmark dataset."
+        },
+        {
+          "id": "projects-presentations",
+          "name": "Presentations",
+          "description": "Slide deck, PowerPoint presentation, agenda, key takeaways, demo overview, architecture diagram slides, Q&A."
+        }
+      ]
+    },
+    {
+      "id": "others",
+      "name": "Others",
+      "description": "Miscellaneous or uncategorized files that do not match specific categories.",
+      "subcategories": [
+        {
+          "id": "others-uncategorized",
+          "name": "Uncategorized",
+          "description": "Miscellaneous, uncategorized, general file with insufficient or ambiguous semantic context."
+        }
+      ]
+    }
+  ]
+}
